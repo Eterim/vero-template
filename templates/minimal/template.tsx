@@ -2,7 +2,7 @@ import {
   Tailwind, Document, Row, Column, Spacer, DocumentTitle, DocumentNumber,
   DocumentDate, Issuer, Customer, Items, Totals, Notes, AmountInWords,
   BankAccounts, LegalNotes,
-  CopyLabel,
+  CopyLabel, Logo,
 } from "@veroao/invoice"
 
 const config = {
@@ -32,7 +32,11 @@ export default function Minimal() {
   return (
     <Tailwind config={config}>
       <Document className="bg-background font-sans text-foreground px-[75px] pt-[75px]">
-        <DocumentTitle className="font-display text-[45.5px]" />
+        {/* Logótipo à direita do título; sem logótipo não ocupa espaço (o nome já está no emitente) */}
+        <Row className="justify-between items-start">
+          <DocumentTitle className="font-display text-[45.5px]" />
+          <Logo className="h-[40px]" fallback="none" />
+        </Row>
         <Row className="mt-2 mb-12 justify-between">
           <DocumentNumber className="text-xs text-muted" />
           <DocumentDate className="text-xs text-muted" />

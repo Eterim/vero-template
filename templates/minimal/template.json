@@ -63,10 +63,24 @@
     },
     "body": [
       {
-        "type": "documentTitle",
+        "type": "row",
+        "children": [
+          {
+            "type": "documentTitle",
+            "style": {
+              "font": "display",
+              "size": 34.125
+            }
+          },
+          {
+            "type": "logo",
+            "height": 30,
+            "fallback": "none"
+          }
+        ],
         "style": {
-          "font": "display",
-          "size": 34.125
+          "justify": "between",
+          "alignItems": "start"
         }
       },
       {
