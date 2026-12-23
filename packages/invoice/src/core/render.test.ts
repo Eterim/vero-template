@@ -53,6 +53,26 @@ describe('elementos fiscais do motor', () => {
     for (let i = 1; i <= 60; i++) expect(all).toContain(`Artigo ${i} `)
   })
 
+  it('paginação: cabeçalho da tabela em cada página com artigos e QR sempre com os totais', async () => {
+    const ft = sampleDocument('FT')
+    // Número de linhas e descrições variáveis: apanha as quebras em sítios diferentes
+    for (const n of [7, 10, 14, 18, 19, 20, 24, 32, 36, 45]) {
+      const lines = Array.from({ length: n }, (_, i) => ({ ...ft.lines[1], description: `Artigo ${i + 1} ${i % 4 ? '' : 'com uma descrição bastante comprida que passa para a segunda linha da coluna'}`, details: `Ref. X-${i + 1}` }))
+      const ps = await pages({ ...ft, lines }, 'grelha')
+      expect(ps.at(-1), `${n} linhas`).toContain('Totais sem impostos')
+      // Cada linha fica inteira: a descrição e a referência na mesma página
+      for (let i = 1; i <= n; i++) expect(ps.some((p) => p.includes(`Artigo ${i} `) && p.includes(`Ref. X-${i} `) && !ps.some((q) => q !== p && q.includes(`Ref. X-${i} `))), `linha ${i} de ${n}`).toBe(true)
+      for (const p of ps) expect(/Pre[çc]o/i.test(p), `${n} linhas: ${p}`).toBe(p.includes('Ref. X-'))
+    }
+  }, 60_000)
+
+  it('observações maiores do que uma página: nada se corta e o QR não fica sozinho', async () => {
+    const notes = Array.from({ length: 900 }, (_, i) => `palavra${i}`).join(' ')
+    const ps = await pages({ ...sampleDocument('FT'), notes }, 'grelha')
+    for (const w of ['palavra0', 'palavra450', 'palavra899']) expect(ps.join(' ')).toContain(w)
+    expect(ps.at(-1)!.replace(/Verificar factura - AGT|\S+Processado por programa válido nº \S+|FT VERO2026\/128|PÁGINA \d+ \/ \d+/g, '').trim()).not.toBe('')
+  }, 60_000)
+
   it('a menção do programa certificado aparece uma só vez por página, mesmo que o template a peça', async () => {
     const [p] = await pages(sampleDocument('FT'), 'classico')
     expect(count(p, 'Processado por programa')).toBe(1)
