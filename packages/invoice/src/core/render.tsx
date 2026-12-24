@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import { Document, Image, Page, Path, Polygon, Svg, Text, View, Font } from '@react-pdf/renderer'
+import { Document, Image, Page, Path, Polygon, Svg, Text, View, Font, pdf } from '@react-pdf/renderer'
 import QRCode from 'qrcode'
 import { legible } from './color.js'
 import { AGT_LOGO_DATA_URL } from './agt-logo.js'
@@ -96,8 +96,9 @@ function Box({ style, children, row, fixed, wrap, extra }: { style?: StyleRef; c
   const bg = color(ctx.t, s.background)
   const fg = color(ctx.t, s.color)
   const view = (
-    // wrap só quando pedido: o react-pdf trata wrap={undefined} como "não partir entre páginas".
-    <View fixed={fixed} {...(wrap === undefined ? {} : { wrap })} style={{ ...(row ? { flexDirection: 'row' } : {}), ...pdfStyle(ctx.t, s), ...extra }}>{children}</View>
+    // fixed e wrap só quando pedidos: o react-pdf trata wrap={undefined} como "não partir entre páginas",
+    // e com fixed={undefined} ignora o wrap={false} (partia linhas e totais ao meio).
+    <View {...(fixed ? { fixed } : {})} {...(wrap === undefined ? {} : { wrap })} style={{ ...(row ? { flexDirection: 'row' } : {}), ...pdfStyle(ctx.t, s), ...extra }}>{children}</View>
   )
   return bg || fg ? <RenderCtx.Provider value={{ ...ctx, bg: bg ?? ctx.bg, fg: fg ?? ctx.fg }}>{view}</RenderCtx.Provider> : view
 }
@@ -200,6 +201,9 @@ const DEFAULT_COLUMNS: ItemColumn[] = [
   { field: 'lineTotal', label: 'Total', flex: 1.6 },
 ]
 
+/** Até este nº de caracteres (descrição + detalhes) a linha da tabela fica inteira numa página. */
+const ROW_KEEP_CHARS = 400
+
 function Items({ b }: { b: Extract<Block, { type: 'items' }> }) {
   const { data, t } = useCtx()
   const cols = b.columns ?? DEFAULT_COLUMNS
@@ -227,15 +231,18 @@ function Items({ b }: { b: Extract<Block, { type: 'items' }> }) {
   const zebra = color(t, b.zebra)
   return (
     <Box style={b.style} extra={grid ? { borderWidth: grid.width, borderColor: grid.color } : undefined}>
-      <Box row style={b.headerStyle ?? 'tableHeader'} extra={grid ? { paddingVertical: 0, paddingHorizontal: 0 } : undefined}>
+      {/* fixed: o cabeçalho repete-se em cada página em que a tabela continua. */}
+      <Box fixed row style={b.headerStyle ?? 'tableHeader'} extra={grid ? { paddingVertical: 0, paddingHorizontal: 0 } : undefined}>
         {cols.map((c, i) => (
           <Box key={c.field} style={join({ flex: c.flex ?? 1, align: align(c.field) }, c.style)} extra={cellExtra(i, 6)}>
             <Text>{c.label ?? c.field}</Text>
           </Box>
         ))}
       </Box>
+      {/* Uma linha não se parte entre páginas (senão podia passar só a margem dela, com o cabeçalho sozinho).
+          Com textos muito compridos parte-se: podia não caber inteira. */}
       {data.lines.map((l, li) => (
-        <Box key={li} row style={b.rowStyle ?? 'tableRow'} extra={{ ...(grid ? { paddingVertical: 0, paddingHorizontal: 0 } : {}), ...(zebra && li % 2 === 1 ? { backgroundColor: zebra } : {}) }}>
+        <Box key={li} row {...(l.description.length + (l.details?.length ?? 0) <= ROW_KEEP_CHARS ? { wrap: false } : {})} style={b.rowStyle ?? 'tableRow'} extra={{ ...(grid ? { paddingVertical: 0, paddingHorizontal: 0 } : {}), ...(zebra && li % 2 === 1 ? { backgroundColor: zebra } : {}) }}>
           {cols.map((c, i) => (
             <Box key={c.field} style={join({ flex: c.flex ?? 1, align: align(c.field) }, c.style)} extra={cellExtra(i, 7)}>
               <FiscalText element="O texto das linhas da tabela">{cell(c.field, l)}</FiscalText>
@@ -616,6 +623,9 @@ function estimateHeight(t: TemplateV2, b: Block, inheritedSize = 9): number {
 
 export interface RenderV2Result { document: ReactNode; warnings: RenderWarning[] }
 
+/** O bloco é a tabela de artigos, ou contém-na (coluna ou linha). */
+const hasItems = (b: Block): boolean => b.type === 'items' || ('children' in b && Array.isArray(b.children) && (b.children as Block[]).some(hasItems))
+
 /**
  * `insertMissing: false` só no editor: mostra o template tal como está (ex.: em branco) e
  * os elementos obrigatórios em falta vêm como avisos. Um documento emitido usa sempre o
@@ -660,18 +670,40 @@ export async function buildDocumentV2(input: TemplateV2, data: DocumentData, opt
   // Espaço do QR no fim do corpo (o que passa do fundo da área de conteúdo).
   const qrReserve = isProforma ? 0 : qrBottom + QR_TILE_H + QR_GAP - contentBottom
 
+  const pageStyle = { backgroundColor: pageBg, paddingTop: CONTINUATION_TOP, paddingBottom: contentBottom, fontFamily: t.theme.fonts?.body ?? 'Helvetica', fontSize: 9, color: t.theme.colors.foreground, ...pdfStyle(t, base) }
+  /** Fim do corpo a partir do bloco `from`, com o aviso da pró-forma e o espaço do QR. */
+  const closing = (from: number) => (
+    <>
+      {t.body.slice(from).map((c, i) => <Node key={i} b={c} at={{ zone: 'body', path: [from + i] }} />)}
+      {isProforma && <ProformaNotice />}
+      {qrReserve > 0 && <View wrap={false} style={{ height: qrReserve }} />}
+    </>
+  )
+  // Um bloco que não se parte e é maior do que a página era cortado: mede-se antes. Com observações
+  // muito compridas, só ficam juntos os últimos blocos que cabem numa página.
+  const fits = async (from: number) => {
+    const probe = (
+      <RenderCtx.Provider value={{ ...ctx, warn: () => {} }}>
+        <Document><Page size="A4" style={pageStyle}><View style={{ paddingHorizontal: marginX }}>{closing(from)}</View></Page></Document>
+      </RenderCtx.Provider>
+    )
+    const text = await (await pdf(probe as unknown as Parameters<typeof pdf>[0]).toBlob()).text()
+    return (text.match(/\/Type\s*\/Page\b/g) ?? []).length <= 1
+  }
+  let keepFrom = t.body.findIndex(hasItems) + 1 || t.body.length
+  while (keepFrom < t.body.length && !(await fits(keepFrom))) keepFrom++
+
   const document = (
     <RenderCtx.Provider value={ctx}>
       <Document title={`${LEGAL_TITLE[data.documentType]} ${data.number}`} creator="Vero" producer="Vero">
-        <Page size="A4" style={{ backgroundColor: pageBg, paddingTop: CONTINUATION_TOP, paddingBottom: contentBottom, fontFamily: t.theme.fonts?.body ?? 'Helvetica', fontSize: 9, color: t.theme.colors.foreground, ...pdfStyle(t, base) }}>
+        <Page size="A4" style={pageStyle}>
           {t.page?.corner && <Corner hex={t.page.cornerColor ? color(t, t.page.cornerColor) ?? null : null} />}
           {/* A 1.ª página começa no topo: a faixa do topo (ou o corpo) sobe o que a margem de cima das continuações desceu. */}
           {t.top && <Box style={t.top.style} extra={{ marginTop: -CONTINUATION_TOP }}>{t.top.children.map((c, i) => <Node key={i} b={c} at={{ zone: 'top', path: [i] }} />)}</Box>}
           <View style={{ paddingHorizontal: marginX, marginTop: (t.page?.marginTop ?? 28) - (t.top ? 0 : CONTINUATION_TOP) }}>
-            {t.body.map((c, i) => <Node key={i} b={c} at={{ zone: 'body', path: [i] }} />)}
-            {isProforma && <ProformaNotice />}
-            {/* Espaço do QR no fim do corpo: se o conteúdo lhe fosse tocar, o QR passa para uma página nova. */}
-            {qrReserve > 0 && <View wrap={false} style={{ height: qrReserve }} />}
+            {t.body.slice(0, keepFrom).map((c, i) => <Node key={i} b={c} at={{ zone: 'body', path: [i] }} />)}
+            {/* Os totais e o que vem a seguir ficam juntos com o espaço do QR: se não couberem, passam todos para a página seguinte (o QR nunca fica sozinho). */}
+            <View wrap={false}>{closing(keepFrom)}</View>
           </View>
           {/* QR da AGT: canto inferior direito, só na última página (a pró-forma não leva). */}
           {!isProforma && (
