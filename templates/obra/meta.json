@@ -1,0 +1,12 @@
+{
+  "slug": "obra",
+  "name": "Obra",
+  "description": "Linhas finas e coluna de medidas, para quem vende por medida: mármores, caixilharia, marcenaria.",
+  "author": { "name": "vero", "url": "https://vero.ao" },
+  "collection": "exemplos",
+  "version": 1,
+  "license": "MIT",
+  "docTypes": ["FT", "FR", "NC", "ND", "RC"],
+  "tags": ["medidas", "muitas linhas", "linhas finas"],
+  "updatedAt": "2026-12-29"
+}
